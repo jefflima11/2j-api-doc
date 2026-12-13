@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>2J Systems | Gerenciador de Endpoints</title>
+    <link rel="stylesheet" href="/builder/builder.css?v=3">
+</head>
+<body>
+    <header class="app-header">
+        <div class="brand">
+            <strong>2J Systems</strong>
+            <span>Gerenciador de Endpoints</span>
+        </div>
+        <div class="header-actions">
+            <label class="environment-picker">
+                <span>Ambiente</span>
+                <select id="environmentSelect" aria-label="Ambiente da API"></select>
+            </label>
+            <button type="button" class="secondary compact" id="editEnvironments" aria-expanded="false" aria-controls="environmentManager">Editar ambientes</button>
+            <div id="topAuth" class="auth-badge"></div>
+            <a class="back-link" href="/">Documentação</a>
+        </div>
+    </header>
+
+    <section id="environmentManager" class="environment-manager" hidden>
+        <form id="environmentForm" class="workspace-card environment-editor">
+            <div class="workspace-heading">
+                <div>
+                    <h2>Ambientes da API</h2>
+                    <p>Edite os endereços e descrições usados para executar as rotas.</p>
+                </div>
+                <button type="button" class="secondary" id="closeEnvironmentManager">Fechar</button>
+            </div>
+            <div id="environmentRows"></div>
+            <div class="editor-actions environment-manager-actions">
+                <button type="button" class="secondary" id="addEnvironment">+ Adicionar ambiente</button>
+                <span id="environmentStatus" class="environment-status" aria-live="polite"></span>
+                <button type="submit" class="primary">Salvar ambientes</button>
+            </div>
+        </form>
+    </section>
+
+    <main class="builder-shell">
+        <aside class="routes-sidebar">
+            <div class="routes-header">
+                <div>
+                    <h1>COLLECTIONS</h1>
+                </div>
+                <button type="button" class="primary compact" id="newRoute">+ Nova</button>
+            </div>
+            <div class="route-toolbar">
+                <input id="routeSearch" type="search" placeholder="Buscar rota ou resumo...">
+                <button type="button" class="icon-button" id="refreshRoutes" title="Atualizar rotas">↻</button>
+            </div>
+            <div id="endpointList" class="route-list">
+                <span class="empty-state">Carregando rotas...</span>
+            </div>
+        </aside>
+
+        <section class="workspace-column">
+            <div class="token-panel">
+                <div class="token-panel-heading">
+                    <div>
+                        <h2>Autenticação</h2>
+                        <p>Token Bearer para as rotas protegidas neste ambiente</p>
+                    </div>
+                    <span id="tokenCardStatus" class="token-card-status">Sem token</span>
+                </div>
+                <div class="token-input-row">
+                    <input id="tokenInput" type="password" autocomplete="off" placeholder="Cole apenas o token (sem 'Bearer ')">
+                    <button type="button" class="secondary" id="clearToken">Limpar token</button>
+                </div>
+            </div>
+
+            <section id="workspace" class="workspace" aria-live="polite">
+                <div class="workspace-card empty-workspace">
+                    <h2>Selecione uma rota</h2>
+                    <p>Escolha uma operação à esquerda para configurar parâmetros e executar a requisição.</p>
+                </div>
+            </section>
+        </section>
+    </main>
+
+    <script src="/builder/builder.js?v=5"></script>
+</body>
+</html>

@@ -1,0 +1,198 @@
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>2J Systems | OpenAPI Editor</title>
+
+    <link
+        rel="stylesheet"
+        href="/editor/assets/swagger-editor.css"
+    >
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        header {
+            height: 58px;
+            padding: 0 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: #101827;
+            color: white;
+            border-bottom: 1px solid #344258;
+        }
+
+        .actions {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        button {
+            border: none;
+            padding: 10px 18px;
+            border-radius: 5px;
+            background: #0284c7;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        button:hover {
+            background: #0369a1;
+        }
+
+        button:disabled {
+            opacity: .5;
+            cursor: not-allowed;
+        }
+
+        #status {
+            font-size: 13px;
+            color: #aab4c5;
+        }
+
+        /* Painel direito - documentação */
+        .swagger-editor .Pane2 {
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+        }
+
+        /* Conteúdo da documentação */
+        .swagger-editor .Pane2 .swagger-ui {
+            min-height: 100%;
+            height: auto;
+        }
+
+        /* Barras de rolagem */
+        .swagger-editor .Pane2::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .swagger-editor .Pane2::-webkit-scrollbar-thumb {
+            background: #555;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <header>
+        <strong>2J Systems | OpenAPI Editor</strong>
+
+        <div class="actions">
+            <span id="status">Carregando...</span>
+
+            <button id="saveButton" disabled>
+                Salvar documentação
+            </button>
+        </div>
+    </header>
+
+    <div id="swagger-editor"></div>
+
+    <script src="/editor/assets/swagger-editor-bundle.js"></script>
+
+    <script src="/editor/assets/swagger-editor-standalone-preset.js"></script>
+
+    <script>
+        let editor;
+
+        const statusElement = document.getElementById('status');
+        const saveButton = document.getElementById('saveButton');
+
+        // Inicializar editor
+        async function initializeEditor() {
+            try {
+                const response = await fetch('/api/openapi');
+
+                if (!response.ok) {
+                    throw new Error('Erro ao carregar OpenAPI.');
+                }
+
+                const yamlContent = await response.text();
+
+                editor = SwaggerEditorBundle({
+                    dom_id: '#swagger-editor',
+                    layout: 'StandaloneLayout',
+                    presets: [
+                        SwaggerEditorStandalonePreset
+                    ]
+                });
+
+                // Carregar YAML original no editor
+                editor.specActions.updateSpec(yamlContent);
+
+                saveButton.disabled = false;
+
+                statusElement.textContent = 'Documento carregado';
+
+            } catch (error) {
+                console.error(error);
+
+                statusElement.textContent = 'Erro ao carregar editor';
+            }
+        }
+
+        // Salvar documentação
+        async function saveSpec() {
+            if (!editor) return;
+
+            try {
+                saveButton.disabled = true;
+                statusElement.textContent = 'Salvando...';
+
+                const content = editor.specSelectors.specStr();
+
+                const response = await fetch('/api/openapi', {
+                    method: 'PUT',
+
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+
+                    body: JSON.stringify({
+                        content: content
+                    })
+                });
+
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(result.message);
+                }
+
+                statusElement.textContent = 'Salvo com sucesso!';
+
+            } catch (error) {
+                console.error(error);
+
+                statusElement.textContent = 'Erro ao salvar';
+
+                alert(error.message);
+
+            } finally {
+                saveButton.disabled = false;
+            }
+        }
+
+        saveButton.addEventListener('click', saveSpec);
+
+        initializeEditor();
+    </script>
+
+</body>
+</html>
