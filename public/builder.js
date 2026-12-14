@@ -385,7 +385,9 @@ function renderRoutes() {
         return `<section class="route-group">
             <div class="route-group-head">
                 <button type="button" class="route-group-toggle" data-action="toggle-group" data-group="${esc(name)}">
-                    <span class="chevron">${closed ? '›' : '⌄'}</span>
+                    <svg class="group-folder-icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M3.5 7.25A2.25 2.25 0 0 1 5.75 5h4.1l2 2h6.4a2.25 2.25 0 0 1 2.25 2.25v7.5A2.25 2.25 0 0 1 18.25 19h-12A2.75 2.75 0 0 1 3.5 16.25z"></path>
+                    </svg>
                     <strong>${esc(name)}</strong>
                     <span class="route-count">${items.length}</span>
                 </button>
@@ -604,24 +606,6 @@ function operationFields(operation, auth = { type: 'none' }) {
             ...postmanReferences(parameter.schema?.example)
         ])]
     }));
-    const media = jsonMedia(operation);
-    const schema = media.schema || {};
-    const bodyExample = media.example || operation.requestBody?.example || {};
-    Object.entries(schema.properties || {}).forEach(([name, metadata]) => {
-        const examples = [
-            metadata.example,
-            bodyExample?.[name],
-            ...Object.values(media.examples || {}).map((item) => item?.value?.[name])
-        ];
-        fields.push({
-            key: `body:${name}`,
-            name,
-            location: 'body',
-            required: (schema.required || []).includes(name),
-            metadata,
-            references: [...new Set(examples.flatMap(postmanReferences))]
-        });
-    });
     if (auth.type === 'basic') {
         fields.push(
             { key: 'auth:basic:username', name: 'Username', location: 'auth', required: true, metadata: { description: 'Autenticação básica' }, references: [] },
@@ -671,12 +655,11 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
     const jsonContent = jsonMedia(operation);
     const fields = operationFields(operation, auth);
     const headerFields = fields.filter((field) => field.location === 'header');
-    const routeFields = fields.filter((field) => !['auth', 'body', 'header'].includes(field.location));
-    const bodyFields = fields.filter((field) => field.location === 'body');
+    const routeFields = fields.filter((field) => !['auth', 'header'].includes(field.location));
     const authFields = fields.filter((field) => field.location === 'auth');
+    const bodyJson = requestBodyJson(operation, jsonContent, variablesValues['body:raw'], variablesValues);
     const example = String(operation['x-builder-example'] || '').trim() || buildRequestExample(path, method, operation);
     const docs = String(operation['x-builder-docs'] ?? operation.description ?? '');
-    const docsEditing = Boolean(authUser?.isAdmin && !operation['x-builder-docs']);
     const docsPreview = docsHtml || '<p class="muted">Nenhuma documentação adicional para esta rota.</p>';
     const exampleToggle = `<button type="button" class="icon-button pane-toggle" data-action="toggle-example" aria-expanded="${!exampleCollapsed}" aria-label="${exampleCollapsed ? 'Mostrar exemplo dos parâmetros' : 'Ocultar exemplo dos parâmetros'}" title="${exampleCollapsed ? 'Mostrar exemplo dos parâmetros' : 'Ocultar exemplo dos parâmetros'}">${panelIcon(exampleCollapsed ? 'left' : 'right')}</button>`;
     const reopenExampleToggle = `<button type="button" class="icon-button pane-toggle example-reopen-toggle" data-action="toggle-example" aria-expanded="${!exampleCollapsed}" aria-label="Mostrar exemplo dos parâmetros" title="Mostrar exemplo dos parâmetros">${panelIcon('left')}</button>`;
@@ -701,7 +684,7 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
         title: field.name,
         required: field.required
     }, variablesValues[field.key] ?? '', field.key)).join('');
-    const requestUrl = `${String(selectedEnvironment || location.origin).replace(/\/+$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
+    const requestUrl = requestUrlForRoute(path, variablesValues['url:path']);
     let html = `
         <div class="execution-layout${exampleCollapsed ? ' example-collapsed' : ''}">
         <div class="execution-main">
@@ -718,7 +701,7 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
                 <select class="request-method method ${esc(method)}" aria-label="Método HTTP" disabled>
                     <option>${esc(method)}</option>
                 </select>
-                <input class="request-url" aria-label="URL da rota" value="${esc(requestUrl)}" readonly>
+                <input id="requestUrl" class="request-url" aria-label="URL da rota; edite os parâmetros de caminho diretamente" title="Substitua {id} ou :id pelo valor desejado" value="${esc(requestUrl)}" spellcheck="false">
                 <button type="submit" form="runForm" formnovalidate id="confirmRun">Enviar</button>
             </div>
             <div class="route-tabs" id="executionTabs" role="tablist" aria-label="Detalhes da rota">
@@ -731,16 +714,16 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
             </div>
             <form id="runForm" class="route-tab-content" novalidate>
                 <section class="route-tab-panel" id="panel-docs" role="tabpanel" aria-labelledby="tab-docs" data-route-panel="docs">
-                    <div class="markdown-body" id="routeDocsPreview" ${docsEditing ? 'hidden' : ''}>${docsPreview}</div>
+                    <div class="markdown-body" id="routeDocsPreview">${docsPreview}</div>
                     ${authUser?.isAdmin ? `
-                        <div class="route-doc-editor-panel" id="routeDocsEditorPanel" ${docsEditing ? '' : 'hidden'}>
+                        <div class="route-doc-editor-panel" id="routeDocsEditorPanel" hidden>
                             <label for="routeDocsInput">Documentação em Markdown</label>
                             <textarea id="routeDocsInput" class="route-docs-editor" rows="8" placeholder="# Documentação da rota">${esc(docs)}</textarea>
                         </div>
                         <div class="route-doc-actions">
-                            <button type="button" class="secondary" id="editRouteDocs" ${docsEditing ? 'hidden' : ''}>Editar Markdown</button>
-                            <button type="button" class="secondary" id="saveRouteDocs" ${docsEditing ? '' : 'hidden'}>Salvar documentação</button>
-                            <button type="button" class="secondary" id="cancelRouteDocs" ${docsEditing ? '' : 'hidden'}>Cancelar</button>
+                            <button type="button" class="secondary" id="editRouteDocs">Editar Markdown</button>
+                            <button type="button" class="secondary" id="saveRouteDocs" hidden>Salvar documentação</button>
+                            <button type="button" class="secondary" id="cancelRouteDocs" hidden>Cancelar</button>
                             <span id="routeDocsStatus" class="muted" role="status" aria-live="polite"></span>
                         </div>
                     ` : ''}
@@ -787,40 +770,100 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
     html += `</div>${headerFields.length ? '' : '<p class="muted">Esta rota não possui headers configurados.</p>'}
                 </section>
                 <section class="route-tab-panel" id="panel-body" role="tabpanel" aria-labelledby="tab-body" data-route-panel="body" hidden>
-                    <div class="execution-grid" id="runBodyFields">`;
-    bodyFields.forEach((field) => {
-        const metadata = {
-            ...field.metadata,
-            title: field.name,
-            description: field.metadata.description || '',
-            required: field.required
-        };
-        html += fieldInput(field.name, metadata, variablesValues[field.key] ?? '', field.key);
-    });
-    html += `</div>${bodyFields.length ? '' : '<p class="muted">Esta rota não possui corpo JSON configurado.</p>'}
+                    <div class="execution-field body-json-field">
+                        <div class="body-json-toolbar">
+                            <label for="runBodyJson">JSON</label>
+                            <button type="button" class="secondary compact" id="openBodyJsonEditor">Abrir editor</button>
+                        </div>
+                        <div class="json-code-editor">
+                            <pre class="json-code-highlight" id="runBodyJsonHighlight" aria-hidden="true"><code></code></pre>
+                            <textarea id="runBodyJson" class="body-json-input json-code-input" aria-label="JSON do corpo da requisição" spellcheck="false" autocapitalize="off">${esc(bodyJson)}</textarea>
+                        </div>
+                    </div>
+                    <dialog id="bodyJsonDialog" class="json-editor-dialog" aria-labelledby="bodyJsonDialogTitle">
+                        <div class="json-editor-dialog-content">
+                            <div class="json-editor-dialog-heading">
+                                <h2 id="bodyJsonDialogTitle">Editar JSON</h2>
+                                <button type="button" class="icon-button" data-dialog-close aria-label="Fechar editor" title="Fechar">×</button>
+                            </div>
+                            <div class="json-code-editor">
+                                <pre class="json-code-highlight" id="runBodyJsonDialogHighlight" aria-hidden="true"><code></code></pre>
+                                <textarea id="runBodyJsonDialog" class="body-json-input json-code-input" aria-label="Editor ampliado do JSON" spellcheck="false" autocapitalize="off"></textarea>
+                            </div>
+                            <div class="json-editor-dialog-actions">
+                                <button type="button" class="secondary" data-dialog-close>Cancelar</button>
+                                <button type="button" class="primary" id="applyBodyJsonDialog">Aplicar JSON</button>
+                            </div>
+                        </div>
+                    </dialog>
                 </section>
             </form>
         </div>
         <section class="response-panel" id="runResult" hidden>
             <div class="response-heading">
                 <strong>Resposta da rota</strong>
-                <span id="responseStatus">Aguardando execução</span>
+                <div class="response-heading-actions">
+                    <span id="responseStatus">Aguardando execução</span>
+                    <button type="button" class="secondary compact" id="openResponseDialog">Ampliar</button>
+                </div>
             </div>
-            <pre id="responseBody">Execute a rota para visualizar o retorno.</pre>
+            <pre id="responseBody" class="json-code-view"><code>Execute a rota para visualizar o retorno.</code></pre>
         </section>
+        <dialog id="responseDialog" class="json-editor-dialog" aria-labelledby="responseDialogTitle">
+            <div class="json-editor-dialog-content">
+                <div class="json-editor-dialog-heading">
+                    <h2 id="responseDialogTitle">Resposta da rota</h2>
+                    <button type="button" class="icon-button" data-dialog-close aria-label="Fechar visualização" title="Fechar">×</button>
+                </div>
+                <pre id="responseDialogBody" class="json-code-view"><code></code></pre>
+                <div class="json-editor-dialog-actions">
+                    <button type="button" class="secondary" data-dialog-close>Fechar</button>
+                </div>
+            </div>
+        </dialog>
         </div>
         <aside class="request-example-panel">
-            <div class="request-example-heading">${exampleToggle}<h2>Exemplo dos parâmetros</h2></div>
+            <div class="request-example-heading">
+                ${exampleToggle}
+                <h2>Exemplo dos parâmetros</h2>
+                <button type="button" class="secondary compact" id="openRequestExampleDialog">${authUser?.isAdmin ? 'Abrir editor' : 'Ampliar'}</button>
+            </div>
             <p>Formato para enviar a URL, headers e body.</p>
             ${authUser?.isAdmin ? `
-                <textarea id="requestExampleInput" class="request-example-editor" aria-label="Exemplo da requisição">${esc(operation['x-builder-example'] || example)}</textarea>
+                <div class="json-code-editor request-example-code-editor">
+                    <pre class="json-code-highlight" id="requestExampleHighlight" aria-hidden="true"><code></code></pre>
+                    <textarea id="requestExampleInput" class="request-example-editor json-code-input" aria-label="Exemplo da requisição">${esc(operation['x-builder-example'] || example)}</textarea>
+                </div>
                 <div class="request-example-actions">
                     <button type="button" class="secondary" id="saveRequestExample">Salvar exemplo</button>
                     <span id="requestExampleStatus" class="muted" role="status" aria-live="polite"></span>
                 </div>
             ` : `
-            <pre>${esc(example)}</pre>
+            <pre id="requestExamplePreview" class="json-code-view"><code></code></pre>
             `}
+            <dialog id="requestExampleDialog" class="json-editor-dialog" aria-labelledby="requestExampleDialogTitle">
+                <div class="json-editor-dialog-content">
+                    <div class="json-editor-dialog-heading">
+                        <h2 id="requestExampleDialogTitle">${authUser?.isAdmin ? 'Editar exemplo da requisição' : 'Exemplo da requisição'}</h2>
+                        <button type="button" class="icon-button" data-dialog-close aria-label="Fechar editor" title="Fechar">×</button>
+                    </div>
+                    ${authUser?.isAdmin ? `
+                        <div class="json-code-editor request-example-code-editor">
+                            <pre class="json-code-highlight" id="requestExampleDialogHighlight" aria-hidden="true"><code></code></pre>
+                            <textarea id="requestExampleDialogInput" class="request-example-editor json-code-input" aria-label="Editor ampliado do exemplo"></textarea>
+                        </div>
+                        <div class="json-editor-dialog-actions">
+                            <button type="button" class="secondary" data-dialog-close>Cancelar</button>
+                            <button type="button" class="primary" id="applyRequestExampleDialog">Aplicar</button>
+                        </div>
+                    ` : `
+                        <pre id="requestExampleDialogPreview" class="json-code-view"><code></code></pre>
+                        <div class="json-editor-dialog-actions">
+                            <button type="button" class="secondary" data-dialog-close>Fechar</button>
+                        </div>
+                    `}
+                </div>
+            </dialog>
         </aside>
         </div>`;
     $('workspace').innerHTML = html;
@@ -846,9 +889,40 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
         input.addEventListener('input', updateValue);
         input.addEventListener('change', updateValue);
     });
+    $('runBodyJson').addEventListener('input', () => {
+        setRouteVariable(path, method, 'body:raw', $('runBodyJson').value, operation);
+    });
+    wireJsonIndent($('runBodyJson'));
+    wireJsonIndent($('runBodyJsonDialog'));
+    wireJsonHighlight($('runBodyJson'), $('runBodyJsonHighlight'));
+    wireJsonHighlight($('runBodyJsonDialog'), $('runBodyJsonDialogHighlight'));
+    wireJsonEditorDialog($('openBodyJsonEditor'), $('bodyJsonDialog'), $('runBodyJson'), $('runBodyJsonDialog'), $('applyBodyJsonDialog'));
+    renderCodeView($('responseBody'), 'Execute a rota para visualizar o retorno.');
+    wireCodeViewDialog($('openResponseDialog'), $('responseDialog'), $('responseBody'), $('responseDialogBody'));
+    if (authUser?.isAdmin) {
+        wireJsonIndent($('requestExampleInput'));
+        wireJsonIndent($('requestExampleDialogInput'));
+        wireJsonHighlight($('requestExampleInput'), $('requestExampleHighlight'));
+        wireJsonHighlight($('requestExampleDialogInput'), $('requestExampleDialogHighlight'));
+        wireJsonEditorDialog(
+            $('openRequestExampleDialog'),
+            $('requestExampleDialog'),
+            $('requestExampleInput'),
+            $('requestExampleDialogInput'),
+            $('applyRequestExampleDialog')
+        );
+    } else {
+        renderCodeView($('requestExamplePreview'), example);
+        wireCodeViewDialog(
+            $('openRequestExampleDialog'),
+            $('requestExampleDialog'),
+            $('requestExamplePreview'),
+            $('requestExampleDialogPreview')
+        );
+    }
 
     $('openEdit')?.addEventListener('click', () => openEditor(path, method));
-    $('runForm').addEventListener('submit', (event) => executeRequest(event, path, method, operation, jsonContent, fields, auth));
+    $('runForm').addEventListener('submit', (event) => executeRequest(event, path, method, operation, fields, auth));
     $('editRouteDocs')?.addEventListener('click', () => setDocsEditorMode(true));
     $('cancelRouteDocs')?.addEventListener('click', () => {
         $('routeDocsInput').value = String(currentOperation['x-builder-docs'] ?? currentOperation.description ?? '');
@@ -859,12 +933,128 @@ function renderExecution(path, method, operation, auth = { type: 'none' }, docsH
     $('saveRequestExample')?.addEventListener('click', () => saveRequestExample(path, method));
 }
 
+function requestUrlForRoute(path, rememberedPath = '') {
+    const url = new URL(selectedEnvironment || location.origin);
+    if (rememberedPath) {
+        const rememberedUrl = new URL(rememberedPath, url.origin);
+        if (rememberedUrl.origin === url.origin) {
+            url.pathname = rememberedUrl.pathname;
+            url.search = rememberedUrl.search;
+            return url.href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+        }
+    }
+    const basePath = url.pathname.replace(/\/+$/, '');
+    url.pathname = `${basePath}/${String(path).replace(/^\/+/, '')}`;
+    return url.href.replace(/%7B/gi, '{').replace(/%7D/gi, '}');
+}
+
 function setDocsEditorMode(isEditing) {
     $('routeDocsPreview').hidden = isEditing;
     $('routeDocsEditorPanel').hidden = !isEditing;
     $('editRouteDocs').hidden = isEditing;
     $('saveRouteDocs').hidden = !isEditing;
     $('cancelRouteDocs').hidden = !isEditing;
+}
+
+function wireJsonIndent(textarea) {
+    textarea.addEventListener('keydown', (event) => {
+        if (event.key !== 'Tab') return;
+        event.preventDefault();
+
+        const { selectionStart, selectionEnd, value } = textarea;
+        if (event.shiftKey && selectionStart === selectionEnd) {
+            const lineStart = value.lastIndexOf('\n', selectionStart - 1) + 1;
+            const indent = value.slice(lineStart, selectionStart).match(/^ {1,2}/)?.[0];
+            if (!indent) return;
+            const caret = selectionStart - indent.length;
+            textarea.setRangeText('', lineStart, lineStart + indent.length, 'preserve');
+            textarea.setSelectionRange(caret, caret);
+        } else if (selectionStart === selectionEnd) {
+            textarea.setRangeText('  ', selectionStart, selectionEnd, 'end');
+        } else {
+            const selectedText = value.slice(selectionStart, selectionEnd);
+            const replacement = event.shiftKey
+                ? selectedText.replace(/^ {1,2}/gm, '')
+                : selectedText.replace(/^/gm, '  ');
+            textarea.setRangeText(replacement, selectionStart, selectionEnd, 'select');
+        }
+
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+}
+
+function wireJsonHighlight(textarea, highlight) {
+    const code = highlight.querySelector('code');
+    const render = () => {
+        code.innerHTML = highlightJson(textarea.value)
+            + (textarea.value.endsWith('\n') ? ' ' : '');
+        highlight.scrollTop = textarea.scrollTop;
+        highlight.scrollLeft = textarea.scrollLeft;
+    };
+    textarea.addEventListener('input', render);
+    textarea.addEventListener('scroll', () => {
+        highlight.scrollTop = textarea.scrollTop;
+        highlight.scrollLeft = textarea.scrollLeft;
+    });
+    render();
+}
+
+function renderCodeView(pre, value) {
+    const text = String(value ?? '');
+    const code = pre.querySelector('code');
+    code.innerHTML = highlightJson(text) + (text.endsWith('\n') ? ' ' : '');
+}
+
+function wireJsonEditorDialog(openButton, dialog, source, editor, applyButton) {
+    openButton.addEventListener('click', () => {
+        editor.value = source.value;
+        editor.scrollTop = 0;
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        dialog.showModal();
+        editor.focus();
+    });
+    wireDialogCloseButtons(dialog);
+    applyButton.addEventListener('click', () => {
+        source.value = editor.value;
+        source.dispatchEvent(new Event('input', { bubbles: true }));
+        dialog.close();
+    });
+}
+
+function wireDialogCloseButtons(dialog) {
+    dialog.querySelectorAll('[data-dialog-close]').forEach((button) => {
+        button.addEventListener('click', () => dialog.close());
+    });
+}
+
+function wireCodeViewDialog(openButton, dialog, source, preview) {
+    openButton.addEventListener('click', () => {
+        renderCodeView(preview, source.textContent);
+        dialog.showModal();
+    });
+    wireDialogCloseButtons(dialog);
+}
+
+function highlightJson(value) {
+    const tokens = /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\b(?:true|false|null)\b|[{}\[\],:]/g;
+    let highlighted = '';
+    let lastIndex = 0;
+
+    for (const match of value.matchAll(tokens)) {
+        const token = match[0];
+        const index = match.index;
+        highlighted += esc(value.slice(lastIndex, index));
+
+        const type = token.startsWith('"')
+            ? /^\s*:/.test(value.slice(index + token.length)) ? 'key' : 'string'
+            : token === 'true' || token === 'false' ? 'boolean'
+                : token === 'null' ? 'null'
+                    : /^-?\d/.test(token) ? 'number' : 'punctuation';
+        highlighted += `<span class="json-token-${type}">${esc(token)}</span>`;
+        lastIndex = index + token.length;
+    }
+
+    return highlighted + esc(value.slice(lastIndex));
 }
 
 async function saveRouteDocs(path, method) {
@@ -909,6 +1099,7 @@ async function saveRequestExample(path, method) {
         if (example) currentOperation['x-builder-example'] = example;
         else delete currentOperation['x-builder-example'];
         $('requestExampleInput').value = example || buildRequestExample(path, method, currentOperation);
+        $('requestExampleInput').dispatchEvent(new Event('input', { bubbles: true }));
         status.textContent = 'Exemplo salvo.';
     } catch (error) {
         status.textContent = error.message;
@@ -923,6 +1114,75 @@ function exampleValue(property, name) {
     if (property.type === 'array') return [];
     if (property.type === 'object') return {};
     return `{{${name}}}`;
+}
+
+function escapedRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasPathParameter(pathname, name) {
+    const escapedName = escapedRegExp(name);
+    return new RegExp(`(?:\\{${escapedName}\\}|%7B${escapedName}%7D)`, 'i').test(pathname)
+        || new RegExp(`(^|/)\\:${escapedName}(?=/|$)`, 'i').test(pathname);
+}
+
+function replacePathParameter(pathname, name, value) {
+    const escapedName = escapedRegExp(name);
+    const encodedValue = encodeURIComponent(value);
+    const withBraces = pathname.replace(
+        new RegExp(`(?:\\{${escapedName}\\}|%7B${escapedName}%7D)`, 'gi'),
+        encodedValue
+    );
+    return withBraces.replace(
+        new RegExp(`(^|/)\\:${escapedName}(?=/|$)`, 'gi'),
+        (_, prefix) => `${prefix}${encodedValue}`
+    );
+}
+
+function hasUnresolvedPathParameter(pathname) {
+    return /(?:%7B[^/%]+%7D|\{[^/{}]+\}|(?:^|\/):[A-Za-z0-9._-]+(?=\/|$))/i.test(pathname);
+}
+
+function requestBodyJson(operation, media, rememberedValue = '', rememberedValues = {}) {
+    if (rememberedValue) return rememberedValue;
+    if (!operation.requestBody) return '';
+
+    const namedExample = Object.values(media.examples || {}).find((item) => item?.value !== undefined)?.value;
+    const explicitExample = media.example !== undefined ? media.example
+        : namedExample !== undefined ? namedExample
+            : operation.requestBody.example !== undefined ? operation.requestBody.example
+                : media.schema?.example !== undefined ? media.schema.example
+                    : media.schema?.default;
+    const schema = media.schema || {};
+    if (explicitExample !== undefined
+        && (!explicitExample || typeof explicitExample !== 'object' || Array.isArray(explicitExample))) {
+        return JSON.stringify(explicitExample, null, 2);
+    }
+    if (schema.type === 'array') return JSON.stringify(explicitExample ?? [], null, 2);
+
+    const properties = schema.properties || {};
+    let body;
+    if (explicitExample !== undefined) body = { ...explicitExample };
+    else if (schema.type === 'object' || Object.keys(properties).length) {
+        body = Object.fromEntries(
+            Object.entries(properties).map(([name, property]) => [name, exampleValue(property, name)])
+        );
+    } else {
+        return schema.type ? JSON.stringify(exampleValue(schema, 'body'), null, 2) : '{}';
+    }
+
+    Object.entries(properties).forEach(([name, property]) => {
+        const remembered = rememberedValues[`body:${name}`];
+        if (remembered === undefined || remembered === '') return;
+        body[name] = property.type === 'integer'
+            ? Number.parseInt(remembered, 10)
+            : property.type === 'number'
+                ? Number(remembered)
+                : property.type === 'boolean'
+                    ? remembered === 'true'
+                    : remembered;
+    });
+    return JSON.stringify(body, null, 2);
 }
 
 function buildRequestExample(path, method, operation) {
@@ -946,17 +1206,14 @@ function buildRequestExample(path, method, operation) {
     }
 
     const media = jsonMedia(operation);
-    if (operation.requestBody && media.schema) {
-        const properties = media.schema.properties || {};
-        const body = media.example || Object.fromEntries(
-            Object.entries(properties).map(([name, property]) => [name, exampleValue(property, name)])
-        );
-        lines.push('', 'Content-Type: application/json', '', JSON.stringify(body, null, 2));
+    const body = requestBodyJson(operation, media);
+    if (body) {
+        lines.push('', 'Content-Type: application/json', '', body);
     }
     return lines.join('\n');
 }
 
-async function executeRequest(event, path, method, operation, jsonContent, fields, auth) {
+async function executeRequest(event, path, method, operation, fields, auth) {
     event.preventDefault();
     const values = {};
     fields.forEach((field) => {
@@ -970,7 +1227,7 @@ async function executeRequest(event, path, method, operation, jsonContent, field
     result.hidden = false;
     statusElement.textContent = 'Executando...';
     statusElement.className = 'response-status pending';
-    bodyElement.textContent = '';
+    renderCodeView(bodyElement, '');
 
     try {
         fields.filter((field) => field.required && ['query', 'header'].includes(field.location)).forEach((field) => {
@@ -978,17 +1235,23 @@ async function executeRequest(event, path, method, operation, jsonContent, field
                 throw new Error(`Informe o parâmetro obrigatório: ${field.name}`);
             }
         });
-        let finalPath = path;
-        fields.filter((field) => field.location === 'path').forEach((field) => {
-            const value = values[field.key];
-            if (!value) throw new Error(`Informe o parâmetro: ${field.name}`);
-            finalPath = finalPath.replace(`{${field.name}}`, encodeURIComponent(value));
-        });
-
         const baseUrl = new URL(selectedEnvironment);
-        const basePath = baseUrl.pathname.replace(/\/+$/, '');
-        const url = new URL(`${basePath}/${finalPath.replace(/^\/+/, '')}`, baseUrl.origin);
-        baseUrl.searchParams.forEach((value, key) => url.searchParams.append(key, value));
+        const url = new URL($('requestUrl').value.trim(), baseUrl);
+        if (url.origin !== baseUrl.origin || url.username || url.password) {
+            throw new Error('A URL precisa pertencer ao ambiente selecionado.');
+        }
+        fields.filter((field) => field.location === 'path').forEach((field) => {
+            if (!hasPathParameter(url.pathname, field.name)) return;
+            const value = values[field.key];
+            if (value === undefined || value === '') {
+                throw new Error(`Informe ${field.name} diretamente na URL ou na aba Params.`);
+            }
+            url.pathname = replacePathParameter(url.pathname, field.name, value);
+        });
+        if (hasUnresolvedPathParameter(url.pathname)) {
+            throw new Error('Substitua os parâmetros de caminho na URL ou informe-os na aba Params.');
+        }
+        setRouteVariable(path, method, 'url:path', `${url.pathname}${url.search}`, operation);
         fields.filter((field) => field.location === 'query').forEach((field) => {
             const value = values[field.key];
             if (value !== undefined && value !== '') url.searchParams.set(field.name, value);
@@ -1017,23 +1280,20 @@ async function executeRequest(event, path, method, operation, jsonContent, field
         }
 
         const options = { method: method.toUpperCase(), headers };
-        if (operation.requestBody && jsonContent) {
-            const body = {};
-            fields.filter((field) => field.location === 'body').forEach((field) => {
-                const metadata = field.metadata;
-                const value = values[field.key];
-                if (value === '' || value === undefined) {
-                    if (field.required) throw new Error(`Informe o campo obrigatório: ${field.name}`);
-                    return;
-                }
-                let bodyValue = value;
-                if (metadata.type === 'integer') bodyValue = Number.parseInt(value, 10);
-                if (metadata.type === 'number') bodyValue = Number(value);
-                if (metadata.type === 'boolean') bodyValue = value === 'true';
-                body[field.name] = bodyValue;
-            });
-            headers['Content-Type'] = Object.keys(operation.requestBody.content || {})[0] || 'application/json';
-            options.body = JSON.stringify(body);
+        const bodyText = $('runBodyJson').value.trim();
+        if (bodyText) {
+            try {
+                JSON.parse(bodyText);
+            } catch {
+                throw new Error('O corpo precisa conter um JSON válido.');
+            }
+            const contentTypes = Object.keys(operation.requestBody?.content || {});
+            headers['Content-Type'] = contentTypes.includes('application/json')
+                ? 'application/json'
+                : contentTypes[0] || 'application/json';
+            options.body = bodyText;
+        } else if (operation.requestBody?.required) {
+            throw new Error('Informe o JSON obrigatório no Body.');
         }
 
         const response = await fetch(url, { ...options, credentials: 'omit' });
@@ -1048,11 +1308,11 @@ async function executeRequest(event, path, method, operation, jsonContent, field
 
         statusElement.textContent = `${response.status} ${response.statusText}`;
         statusElement.className = `response-status ${response.ok ? 'success' : 'failure'}`;
-        bodyElement.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+        renderCodeView(bodyElement, typeof data === 'string' ? data : JSON.stringify(data, null, 2));
     } catch (error) {
         statusElement.textContent = 'Falha na execução';
         statusElement.className = 'response-status failure';
-        bodyElement.textContent = `${error.name || 'Erro'}: ${error.message}`;
+        renderCodeView(bodyElement, `${error.name || 'Erro'}: ${error.message}`);
     }
 }
 
@@ -1069,6 +1329,7 @@ async function openEditor(path, method) {
 function renderEditor(operation, path, method, auth = { type: 'none' }) {
     document.body.classList.remove('route-active');
     let editorAuth = { ...auth };
+    const bodyJson = requestBodyJson(operation || {}, jsonMedia(operation || {})) || '{}';
     const exampleToggle = `<button type="button" class="icon-button pane-toggle" data-action="toggle-example" aria-expanded="${!exampleCollapsed}" aria-label="${exampleCollapsed ? 'Mostrar exemplo dos parâmetros' : 'Ocultar exemplo dos parâmetros'}" title="${exampleCollapsed ? 'Mostrar exemplo dos parâmetros' : 'Ocultar exemplo dos parâmetros'}">${panelIcon(exampleCollapsed ? 'left' : 'right')}</button>`;
     const reopenExampleToggle = `<button type="button" class="icon-button pane-toggle example-reopen-toggle" data-action="toggle-example" aria-expanded="${!exampleCollapsed}" aria-label="Mostrar exemplo dos parâmetros" title="Mostrar exemplo dos parâmetros">${panelIcon('left')}</button>`;
     $('workspace').innerHTML = `
@@ -1091,7 +1352,10 @@ function renderEditor(operation, path, method, auth = { type: 'none' }) {
             <div class="execution-field"><label>Descrição</label><textarea id="editDescription">${esc(operation?.description || '')}</textarea></div>
             <div class="execution-field request-example-field">
                 <label for="editExample">Exemplo da requisição (opcional)</label>
-                <textarea id="editExample" rows="8" placeholder="Deixe vazio para gerar um exemplo a partir dos parâmetros e do body">${esc(operation?.['x-builder-example'] || '')}</textarea>
+                <div class="json-code-editor request-example-code-editor">
+                    <pre class="json-code-highlight" id="editExampleHighlight" aria-hidden="true"><code></code></pre>
+                    <textarea id="editExample" class="request-example-editor json-code-input" rows="8" placeholder="Deixe vazio para gerar um exemplo a partir dos parâmetros e do body">${esc(operation?.['x-builder-example'] || '')}</textarea>
+                </div>
                 <small>Este texto aparece ao lado da rota. Personalize URL, variáveis, headers e body; não inclua senhas ou tokens reais.</small>
             </div>
             <h3>Autenticação</h3>
@@ -1105,16 +1369,38 @@ function renderEditor(operation, path, method, auth = { type: 'none' }) {
                 </select>
             </div>
             <div id="editAuthOptions"></div>
-            <h3>Parâmetros</h3><div id="editParameters"></div>
-            <button type="button" class="secondary" id="addEditParameter">+ Adicionar parâmetro</button>
             <h3>Request body</h3>
             <label class="check"><input type="checkbox" id="editBodyEnabled"> Possui corpo JSON</label>
-            <label class="check remember-choice"><input type="checkbox" id="editRememberValues"> Lembrar valores dos parâmetros e do corpo neste navegador</label>
+            <label class="check remember-choice"><input type="checkbox" id="editRememberValues"> Lembrar valores da execução neste navegador</label>
             <div id="editBodyFields" hidden>
                 <label class="check"><input type="checkbox" id="editBodyRequired"> Corpo obrigatório</label>
-                <div id="editProperties"></div>
-                <button type="button" class="secondary" id="addEditProperty">+ Adicionar propriedade</button>
+                <div class="execution-field body-json-field">
+                    <div class="body-json-toolbar">
+                        <label for="editBodyJson">JSON padrão da rota</label>
+                        <button type="button" class="secondary compact" id="openEditBodyJsonEditor">Abrir editor</button>
+                    </div>
+                    <div class="json-code-editor">
+                        <pre class="json-code-highlight" id="editBodyJsonHighlight" aria-hidden="true"><code></code></pre>
+                        <textarea id="editBodyJson" class="body-json-input json-code-input" aria-label="JSON padrão do corpo da rota" spellcheck="false" autocapitalize="off">${esc(bodyJson)}</textarea>
+                    </div>
+                </div>
             </div>
+            <dialog id="editBodyJsonDialog" class="json-editor-dialog" aria-labelledby="editBodyJsonDialogTitle">
+                <div class="json-editor-dialog-content">
+                    <div class="json-editor-dialog-heading">
+                        <h2 id="editBodyJsonDialogTitle">JSON padrão da rota</h2>
+                        <button type="button" class="icon-button" data-dialog-close aria-label="Fechar editor" title="Fechar">×</button>
+                    </div>
+                    <div class="json-code-editor">
+                        <pre class="json-code-highlight" id="editBodyJsonDialogHighlight" aria-hidden="true"><code></code></pre>
+                        <textarea id="editBodyJsonDialogInput" class="body-json-input json-code-input" aria-label="Editor ampliado do JSON da rota" spellcheck="false" autocapitalize="off"></textarea>
+                    </div>
+                    <div class="json-editor-dialog-actions">
+                        <button type="button" class="secondary" data-dialog-close>Cancelar</button>
+                        <button type="button" class="primary" id="applyEditBodyJsonDialog">Aplicar JSON</button>
+                    </div>
+                </div>
+            </dialog>
             <h3>Respostas</h3><div id="editResponses"></div>
             <button type="button" class="secondary" id="addEditResponse">+ Adicionar resposta</button>
             ${editing ? `<div class="editor-actions"><button type="submit" class="primary">Salvar alterações</button><button type="button" class="danger" id="deleteRoute">Excluir rota</button></div>` : '<div class="editor-actions"><button type="submit" class="primary">Criar rota</button></div>'}
@@ -1122,44 +1408,105 @@ function renderEditor(operation, path, method, auth = { type: 'none' }) {
         </form>
         </div>
         <aside class="request-example-panel">
-            <div class="request-example-heading">${exampleToggle}<h2>Exemplo dos parâmetros</h2></div>
+            <div class="request-example-heading">
+                ${exampleToggle}
+                <h2>Exemplo dos parâmetros</h2>
+                <button type="button" class="secondary compact" id="openEditorExampleDialog">Ampliar</button>
+            </div>
             <p>Pré-visualização do exemplo personalizado.</p>
-            <pre id="requestExamplePreview">${esc(operation?.['x-builder-example'] || buildRequestExample(path, method, operation || {}))}</pre>
+            <pre id="requestExamplePreview" class="json-code-view"><code></code></pre>
+            <dialog id="editorExampleDialog" class="json-editor-dialog" aria-labelledby="editorExampleDialogTitle">
+                <div class="json-editor-dialog-content">
+                    <div class="json-editor-dialog-heading">
+                        <h2 id="editorExampleDialogTitle">Exemplo dos parâmetros</h2>
+                        <button type="button" class="icon-button" data-dialog-close aria-label="Fechar visualização" title="Fechar">×</button>
+                    </div>
+                    <pre id="editorExampleDialogPreview" class="json-code-view"><code></code></pre>
+                    <div class="json-editor-dialog-actions">
+                        <button type="button" class="secondary" data-dialog-close>Fechar</button>
+                    </div>
+                </div>
+            </dialog>
         </aside>
         </div>`;
     wireExamplePanelToggles();
 
-    const parameterContainer = $('editParameters');
-    (operation?.parameters || []).forEach((parameter) => {
-        parameterContainer.insertAdjacentHTML('beforeend', parameterEditor(parameter));
-    });
-    const jsonContent = operation?.requestBody?.content?.['application/json'];
-    const schema = jsonContent?.schema;
-    $('editBodyEnabled').checked = Boolean(schema);
-    $('editBodyFields').hidden = !schema;
+    $('editBodyEnabled').checked = Boolean(operation?.requestBody);
+    $('editBodyFields').hidden = !operation?.requestBody;
     $('editBodyRequired').checked = Boolean(operation?.requestBody?.required);
     $('editRememberValues').checked = Boolean(operation?.['x-builder-remember-values']);
     $('editAuthType').value = auth.type || 'none';
     renderAuthEditorOptions(auth);
-    if (schema) {
-        Object.entries(schema.properties || {}).forEach(([name, property]) => {
-            $('editProperties').insertAdjacentHTML('beforeend', propertyEditor({
-                name,
-                type: property.type || 'string',
-                description: property.description || '',
-                required: (schema.required || []).includes(name)
-            }));
-        });
-    }
     Object.entries(operation?.responses || {}).forEach(([status, response]) => {
         $('editResponses').insertAdjacentHTML('beforeend', responseEditor(status, response.description));
     });
     if (!$('editResponses').children.length) $('editResponses').insertAdjacentHTML('beforeend', responseEditor('200', 'Requisição realizada com sucesso.'));
 
-    $('editBodyEnabled').addEventListener('change', () => $('editBodyFields').hidden = !$('editBodyEnabled').checked);
-    $('editExample').addEventListener('input', () => {
-        $('requestExamplePreview').textContent = $('editExample').value || buildRequestExample(path, method, operation || {});
+    wireJsonIndent($('editBodyJson'));
+    wireJsonIndent($('editBodyJsonDialogInput'));
+    wireJsonIndent($('editExample'));
+    wireJsonHighlight($('editBodyJson'), $('editBodyJsonHighlight'));
+    wireJsonHighlight($('editBodyJsonDialogInput'), $('editBodyJsonDialogHighlight'));
+    wireJsonHighlight($('editExample'), $('editExampleHighlight'));
+    wireJsonEditorDialog(
+        $('openEditBodyJsonEditor'),
+        $('editBodyJsonDialog'),
+        $('editBodyJson'),
+        $('editBodyJsonDialogInput'),
+        $('applyEditBodyJsonDialog')
+    );
+    $('editBodyEnabled').addEventListener('change', () => {
+        $('editBodyFields').hidden = !$('editBodyEnabled').checked;
+        updateEditorExamplePreview();
     });
+    $('editExample').addEventListener('input', () => {
+        updateEditorExamplePreview();
+    });
+    $('editBodyJson').addEventListener('input', updateEditorExamplePreview);
+    $('editPath').addEventListener('input', updateEditorExamplePreview);
+    $('editMethod').addEventListener('change', updateEditorExamplePreview);
+    updateEditorExamplePreview();
+    wireCodeViewDialog(
+        $('openEditorExampleDialog'),
+        $('editorExampleDialog'),
+        $('requestExamplePreview'),
+        $('editorExampleDialogPreview')
+    );
+    function updateEditorExamplePreview() {
+        const manualExample = $('editExample').value;
+        if (manualExample.trim()) {
+            renderCodeView($('requestExamplePreview'), manualExample);
+            return;
+        }
+
+        const previewOperation = { ...(operation || {}) };
+        if ($('editBodyEnabled').checked) {
+            try {
+                previewOperation.requestBody = {
+                    required: $('editBodyRequired').checked,
+                    content: {
+                        'application/json': {
+                            example: JSON.parse($('editBodyJson').value)
+                        }
+                    }
+                };
+            } catch (error) {
+                if (!(error instanceof SyntaxError)) throw error;
+                renderCodeView(
+                    $('requestExamplePreview'),
+                    `${$('editMethod').value} ${$('editPath').value}\n\nContent-Type: application/json\n\n${$('editBodyJson').value}`
+                );
+                return;
+            }
+        } else {
+            delete previewOperation.requestBody;
+        }
+        renderCodeView(
+            $('requestExamplePreview'),
+            buildRequestExample($('editPath').value, $('editMethod').value, previewOperation)
+        );
+    }
+
     $('editAuthType').addEventListener('change', () => {
         editorAuth = {
             type: $('editAuthType').value,
@@ -1169,8 +1516,6 @@ function renderEditor(operation, path, method, auth = { type: 'none' }) {
         renderAuthEditorOptions(editorAuth);
     });
     $('closeEditor')?.addEventListener('click', () => executeRoute(path, method));
-    $('addEditParameter').addEventListener('click', () => $('editParameters').insertAdjacentHTML('beforeend', parameterEditor()));
-    $('addEditProperty').addEventListener('click', () => $('editProperties').insertAdjacentHTML('beforeend', propertyEditor()));
     $('addEditResponse').addEventListener('click', () => $('editResponses').insertAdjacentHTML('beforeend', responseEditor()));
     wireRemoveButtons();
     $('editForm').addEventListener('submit', saveEditor);
@@ -1210,26 +1555,6 @@ function authConfigFromEditor() {
     };
 }
 
-function parameterEditor(parameter = {}) {
-    return `<div class="subrow editor-row">
-        <input class="p-name" value="${esc(parameter.name || '')}" placeholder="Nome">
-        <select class="p-in">${['query','path','header','cookie'].map((item) => `<option ${item === (parameter.in || 'query') ? 'selected' : ''}>${item}</option>`).join('')}</select>
-        <select class="p-type">${['string','integer','number','boolean','object','array'].map((item) => `<option ${item === (parameter.schema?.type || 'string') ? 'selected' : ''}>${item}</option>`).join('')}</select>
-        <label class="check"><input class="p-required" type="checkbox" ${parameter.required ? 'checked' : ''}> Obrigatório</label>
-        <button type="button" class="danger remove-row">Remover</button>
-    </div>`;
-}
-
-function propertyEditor(property = {}) {
-    return `<div class="subrow editor-row">
-        <input class="prop-name" value="${esc(property.name || '')}" placeholder="Nome">
-        <select class="prop-type">${['string','integer','number','boolean','object','array'].map((item) => `<option ${item === (property.type || 'string') ? 'selected' : ''}>${item}</option>`).join('')}</select>
-        <input class="prop-description" value="${esc(property.description || '')}" placeholder="Descrição">
-        <label class="check"><input class="prop-required" type="checkbox" ${property.required ? 'checked' : ''}> Obrigatório</label>
-        <button type="button" class="danger remove-row">Remover</button>
-    </div>`;
-}
-
 function responseEditor(status = '200', description = 'Sucesso') {
     return `<div class="subrow response editor-row">
         <input class="r-status" value="${esc(status)}" placeholder="Status">
@@ -1246,6 +1571,18 @@ function wireRemoveButtons() {
 
 async function saveEditor(event) {
     event.preventDefault();
+    const bodyEnabled = $('editBodyEnabled').checked;
+    const bodyJson = $('editBodyJson').value;
+    if (bodyEnabled) {
+        try {
+            JSON.parse(bodyJson);
+        } catch {
+            $('editStatus').textContent = 'O corpo da rota precisa conter um JSON válido.';
+            $('editBodyJson').focus();
+            return;
+        }
+    }
+
     const payload = {
         method: $('editMethod').value.toLowerCase(),
         path: $('editPath').value.trim(),
@@ -1255,21 +1592,10 @@ async function saveEditor(event) {
         example: $('editExample').value,
         rememberValues: $('editRememberValues').checked,
         auth: authConfigFromEditor(),
-        parameters: [...$('editParameters').querySelectorAll('.editor-row')].map((row) => ({
-            name: row.querySelector('.p-name').value.trim(),
-            in: row.querySelector('.p-in').value,
-            type: row.querySelector('.p-type').value,
-            required: row.querySelector('.p-required').checked
-        })).filter((parameter) => parameter.name),
         requestBody: {
-            enabled: $('editBodyEnabled').checked,
+            enabled: bodyEnabled,
             required: $('editBodyRequired').checked,
-            properties: [...$('editProperties').querySelectorAll('.editor-row')].map((row) => ({
-                name: row.querySelector('.prop-name').value.trim(),
-                type: row.querySelector('.prop-type').value,
-                description: row.querySelector('.prop-description').value.trim(),
-                required: row.querySelector('.prop-required').checked
-            })).filter((property) => property.name)
+            json: bodyJson
         },
         responses: [...$('editResponses').querySelectorAll('.editor-row')].map((row) => ({
             status: row.querySelector('.r-status').value.trim(),

@@ -103,6 +103,88 @@ test('requires login and enforces per-group access, editing and CSRF', async () 
     const exampleEndpoint = adminEndpoints.find((endpoint) => endpoint.tag === 'Configurações');
     assert.ok(exampleEndpoint);
 
+    const jsonRoutePath = '/builder-json-editor-test/{id}';
+    const defaultBody = {
+        name: 'sample',
+        active: true,
+        settings: { retries: 2 },
+        items: [{ id: 7 }, 'mixed'],
+        note: null
+    };
+    const createJsonRoute = await request('/builder/api/endpoint', {
+        method: 'POST',
+        cookie: adminCookie,
+        csrfToken: adminCsrf,
+        body: {
+            method: 'post',
+            path: jsonRoutePath,
+            summary: 'JSON editor test',
+            tag: 'Configurações',
+            parameters: [{ name: 'filter', in: 'query', type: 'integer', required: true, description: 'Filter value' }],
+            requestBody: {
+                enabled: true,
+                required: true,
+                json: JSON.stringify(defaultBody)
+            }
+        }
+    });
+    assert.equal(createJsonRoute.status, 200);
+
+    const updateJsonRoute = await request('/builder/api/endpoint', {
+        method: 'PUT',
+        cookie: adminCookie,
+        csrfToken: adminCsrf,
+        body: {
+            oldPath: jsonRoutePath,
+            oldMethod: 'post',
+            method: 'post',
+            path: jsonRoutePath,
+            summary: 'JSON editor test',
+            tag: 'Configurações',
+            requestBody: {
+                enabled: true,
+                required: true,
+                json: JSON.stringify(defaultBody)
+            }
+        }
+    });
+    assert.equal(updateJsonRoute.status, 200);
+
+    const jsonRouteResponse = await request(
+        `/builder/api/endpoint?path=${encodeURIComponent(jsonRoutePath)}&method=post`,
+        { cookie: adminCookie }
+    );
+    const jsonRouteOperation = (await jsonRouteResponse.json()).operation;
+    assert.deepEqual(jsonRouteOperation.requestBody.content['application/json'].example, defaultBody);
+    assert.equal(jsonRouteOperation.requestBody.content['application/json'].schema.properties.settings.properties.retries.type, 'integer');
+    assert.deepEqual(jsonRouteOperation.requestBody.content['application/json'].schema.properties.note, {});
+    assert.equal(
+        jsonRouteOperation.requestBody.content['application/json'].schema.properties.items.items.oneOf.length,
+        2
+    );
+    const filterParameter = jsonRouteOperation.parameters.find((parameter) => parameter.name === 'filter');
+    const pathParameter = jsonRouteOperation.parameters.find((parameter) => parameter.name === 'id');
+    assert.equal(filterParameter.in, 'query');
+    assert.equal(filterParameter.schema.type, 'integer');
+    assert.equal(filterParameter.required, true);
+    assert.equal(pathParameter.in, 'path');
+    assert.equal(pathParameter.required, true);
+
+    const invalidJsonRoute = await request('/builder/api/endpoint', {
+        method: 'POST',
+        cookie: adminCookie,
+        csrfToken: adminCsrf,
+        body: {
+            method: 'post',
+            path: '/builder-json-editor-invalid',
+            summary: 'Invalid JSON body',
+            tag: 'Configurações',
+            requestBody: { enabled: true, json: '{"broken":}' }
+        }
+    });
+    assert.equal(invalidJsonRoute.status, 400);
+    assert.match((await invalidJsonRoute.json()).message, /JSON válido/);
+
     const saveExample = await request('/builder/api/endpoint/example', {
         method: 'PUT',
         cookie: adminCookie,

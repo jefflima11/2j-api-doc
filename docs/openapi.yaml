@@ -56,118 +56,6 @@ paths:
               connectDB: "{{hostDB}}/{{enviromentDB}}"
               dirDB: "{{dirDB}}"
               secretKeyDB: "{{secrectKeyDB}}"
-  /login:
-    post:
-      tags:
-        - Login
-      summary: Login
-      description: |-
-        ## Login
-
-        Realiza a autenticação do usuário no sistema e retorna as informações necessárias para acesso às rotas protegidas.
-
-        ## Método
-
-        POST
-
-        ## Endpoint
-
-        `/login`
-
-        ## Autenticação
-
-        Não requer token.
-
-        ## Body
-
-        - **username** (string, obrigatório): Nome de usuário cadastrado.
-            
-        - **password** (string, obrigatório): Senha do usuário.
-            
-
-        ## Regras de Negócio
-
-        - O usuário e a senha devem ser válidos.
-            
-        - Caso as credenciais estejam incorretas, a autenticação é recusada.
-            
-
-        ## Respostas Esperadas
-
-        - **200**: Login realizado com sucesso.
-            
-        - **401**: Usuário ou senha inválidos.
-      responses:
-        "200":
-          description: Success Response
-          content:
-            application/json:
-              examples:
-                Success_Response:
-                  summary: Success Response
-                  value:
-                    tokens: chave_token
-                    role: tipo_de_role
-        "401":
-          description: Bad Response
-          content:
-            application/json:
-              examples:
-                Bad_Response:
-                  summary: Bad Response
-                  value:
-                    error: Usuário e senha são obrigatorios!
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                username:
-                  type: string
-                password:
-                  type: string
-              additionalProperties: true
-            example:
-              username: "{{userLogged}}"
-              password: "{{passLogged}}"
-      x-builder-docs: |-
-        ## Login
-
-        Realiza a autenticação do usuário no sistema e retorna as informações necessárias para acesso às rotas protegidas.
-
-        ## Método
-
-        POST
-
-        ## Endpoint
-
-        `/login`
-
-        ## Autenticação
-
-        Não requer token.
-
-        ## Body
-
-        - **username** (string, obrigatório): Nome de usuário cadastrado.
-            
-        - **password** (string, obrigatório): Senha do usuário.
-            
-
-        ## Regras de Negócio
-
-        - O usuário e a senha devem ser válidos.
-            
-        - Caso as credenciais estejam incorretas, a autenticação é recusada.
-            
-
-        ## Respostas Esperadas
-
-        - **200**: Login realizado com sucesso.
-            
-        - **401**: Usuário ou senha inválidos.
   /hospital-beds/status:
     get:
       tags:
@@ -2521,6 +2409,22 @@ paths:
             example:
               idTable: "{{idTable}}"
               competence: "{{competence}}"
+  /billing-procedure/return-competence-tst:
+    get:
+      tags:
+        - Geral
+      summary: tst
+      description: asd
+      x-builder-remember-values: false
+      x-builder-example: asd
+      x-builder-auth:
+        type: bearer
+      security:
+        - BearerAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: Requisição realizada com sucesso.
   /employees/all:
     get:
       tags:
@@ -2586,22 +2490,121 @@ paths:
       x-builder-auth:
         type: bearer
       parameters: []
-  /billing-procedure/return-competence-tst:
-    get:
+  /supplier-evaluation/new-evaluation/:
+    post:
       tags:
         - Geral
-      summary: tst
-      description: asd
+      summary: Nova avaliação
       x-builder-remember-values: false
-      x-builder-example: asd
       x-builder-auth:
         type: bearer
       security:
         - BearerAuth: []
       parameters: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
       responses:
         "200":
           description: Requisição realizada com sucesso.
+  /login:
+    post:
+      tags:
+        - Login
+      summary: Login
+      description: |-
+        ## Login
+
+        Realiza a autenticação do usuário no sistema e retorna as informações necessárias para acesso às rotas protegidas.
+
+        ## Método
+
+        POST
+
+        ## Endpoint
+
+        `/login`
+
+        ## Autenticação
+
+        Não requer token.
+
+        ## Body
+
+        - **username** (string, obrigatório): Nome de usuário cadastrado.
+            
+        - **password** (string, obrigatório): Senha do usuário.
+            
+
+        ## Regras de Negócio
+
+        - O usuário e a senha devem ser válidos.
+            
+        - Caso as credenciais estejam incorretas, a autenticação é recusada.
+            
+
+        ## Respostas Esperadas
+
+        - **200**: Login realizado com sucesso.
+            
+        - **401**: Usuário ou senha inválidos.
+      responses:
+        "200":
+          description: Success Response
+        "401":
+          description: Bad Response
+      x-builder-docs: |-
+        ## Login
+
+        Realiza a autenticação do usuário no sistema e retorna as informações necessárias para acesso às rotas protegidas.
+
+        ## Método
+
+        POST
+
+        ## Endpoint
+
+        `/login`
+
+        ## Autenticação
+
+        Não requer token.
+
+        ## Body
+
+        - **username** (string, obrigatório): Nome de usuário cadastrado.
+            
+        - **password** (string, obrigatório): Senha do usuário.
+            
+
+        ## Regras de Negócio
+
+        - O usuário e a senha devem ser válidos.
+            
+        - Caso as credenciais estejam incorretas, a autenticação é recusada.
+            
+
+        ## Respostas Esperadas
+
+        - **200**: Login realizado com sucesso.
+            
+        - **401**: Usuário ou senha inválidos.
+      x-builder-remember-values: true
+      security: []
+      x-builder-auth:
+        type: none
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: {}
 components:
   securitySchemes:
     BearerAuth:

@@ -144,7 +144,6 @@ function operationFromBody(body, existing = {}, document) {
     if (!summary) throw new Error('Informe o resumo da operação.');
     if (example.length > 20000) throw new Error('O exemplo da requisição não pode ultrapassar 20.000 caracteres.');
 
-    const parameters = Array.isArray(body.parameters) ? body.parameters : [];
     const responsesInput = Array.isArray(body.responses) ? body.responses : [];
 
     // Começa com a operação existente para preservar campos não editados pelo formulário.
@@ -155,34 +154,70 @@ function operationFromBody(body, existing = {}, document) {
     operation['x-builder-remember-values'] = Boolean(body.rememberValues);
     operation['x-builder-example'] = example.trim() || undefined;
     applyAuthConfig(document, operation, body.auth, method, routePath);
-    operation.parameters = parameters.filter(p => String(p.name || '').trim()).map(p => ({
-        name: String(p.name).trim(),
-        in: p.in || 'query',
-        required: Boolean(p.required),
-        ...(p.description ? { description: String(p.description).trim() } : {}),
-        schema: { type: p.type || 'string' }
-    }));
+    const parameters = Array.isArray(body.parameters)
+        ? body.parameters.filter(p => String(p.name || '').trim()).map(p => ({
+            name: String(p.name).trim(),
+            in: p.in || 'query',
+            required: Boolean(p.required),
+            ...(p.description ? { description: String(p.description).trim() } : {}),
+            schema: { ...(p.schema || {}), type: p.type || p.schema?.type || 'string' }
+        }))
+        : Array.isArray(existing.parameters) ? existing.parameters : [];
+    const pathParameterNames = [...new Set(
+        [...routePath.matchAll(/\{([^{}]+)\}/g)].map((match) => match[1])
+    )];
+    const pathParameters = pathParameterNames.map((name) => {
+        const existingParameter = parameters.find((parameter) => parameter.in === 'path' && parameter.name === name);
+        return existingParameter
+            ? { ...existingParameter, required: true }
+            : { name, in: 'path', required: true, schema: { type: 'string' } };
+    });
+    operation.parameters = [
+        ...parameters.filter((parameter) => parameter.in !== 'path'),
+        ...pathParameters
+    ];
 
     if (body.requestBody?.enabled) {
-        const properties = {};
-        const required = [];
-        for (const p of (body.requestBody.properties || [])) {
-            const name = String(p.name || '').trim();
-            if (!name) continue;
-            properties[name] = {
-                type: p.type || 'string',
-                ...(p.description ? { description: String(p.description).trim() } : {})
-            };
-            if (p.required) required.push(name);
-        }
-        operation.requestBody = {
-            required: Boolean(body.requestBody.required),
-            content: {
-                'application/json': {
-                    schema: { type: 'object', properties, ...(required.length ? { required } : {}) }
-                }
+        const rawJson = body.requestBody.json;
+        if (typeof rawJson === 'string') {
+            let example;
+            try {
+                example = JSON.parse(rawJson);
+            } catch {
+                throw new Error('O corpo da rota precisa conter um JSON válido.');
             }
-        };
+            operation.requestBody = {
+                required: Boolean(body.requestBody.required),
+                content: {
+                    'application/json': {
+                        schema: schemaFromJson(example),
+                        example
+                    }
+                }
+            };
+        } else if (Array.isArray(body.requestBody.properties)) {
+            const properties = {};
+            const required = [];
+            for (const p of body.requestBody.properties) {
+                const name = String(p.name || '').trim();
+                if (!name) continue;
+                properties[name] = {
+                    type: p.type || 'string',
+                    ...(p.description ? { description: String(p.description).trim() } : {})
+                };
+                if (p.required) required.push(name);
+            }
+            operation.requestBody = {
+                required: Boolean(body.requestBody.required),
+                content: {
+                    'application/json': {
+                        schema: { type: 'object', properties, ...(required.length ? { required } : {}) }
+                    }
+                }
+            };
+        } else {
+            throw new Error('Informe um JSON válido para o corpo da rota.');
+        }
     } else delete operation.requestBody;
 
     const responses = {};
@@ -201,6 +236,28 @@ function operationFromBody(body, existing = {}, document) {
     if (operation.description === undefined) delete operation.description;
     if (operation['x-builder-example'] === undefined) delete operation['x-builder-example'];
     return { method, routePath, tag, operation };
+}
+
+function schemaFromJson(value) {
+    if (value === null) return {};
+    if (Array.isArray(value)) {
+        const itemSchemas = [...new Set(value.map((item) => JSON.stringify(schemaFromJson(item))))]
+            .map((schema) => JSON.parse(schema));
+        return {
+            type: 'array',
+            items: itemSchemas.length > 1 ? { oneOf: itemSchemas } : itemSchemas[0] || {}
+        };
+    }
+    if (typeof value === 'object') {
+        return {
+            type: 'object',
+            properties: Object.fromEntries(
+                Object.entries(value).map(([name, property]) => [name, schemaFromJson(property)])
+            )
+        };
+    }
+    if (typeof value === 'number') return { type: Number.isInteger(value) ? 'integer' : 'number' };
+    return { type: typeof value };
 }
 
 router.get('/', (req, res) => {
