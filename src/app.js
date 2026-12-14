@@ -23,11 +23,11 @@ const publicPaths = new Set([
 ]);
 const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
     if (publicPaths.has(req.path)) return next();
 
     try {
-        const context = resolveSession(req);
+        const context = await resolveSession(req);
         if (!context) {
             res.set('Cache-Control', 'no-store');
             if (req.path.startsWith('/api/') || req.path.startsWith('/builder/api/')) {

@@ -1,14 +1,10 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { randomBytes, scrypt as scryptCallback, scryptSync, timingSafeEqual } from 'node:crypto';
+import { readUsers, writeUsers } from './storage.js';
+
+export { readUsers, writeUsers } from './storage.js';
 
 const scrypt = promisify(scryptCallback);
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const usersFile = process.env.BUILDER_USERS_FILE
-    ? path.resolve(process.env.BUILDER_USERS_FILE)
-    : path.resolve(__dirname, '../data/users.json');
 const sessionCookieName = '2j_doc_session';
 const sessionLifetimeMs = 8 * 60 * 60 * 1000;
 const loginWindowMs = 15 * 60 * 1000;
@@ -68,33 +64,8 @@ async function passwordMatches(password, encodedHash) {
     return timingSafeEqual(actual, expected);
 }
 
-export function readUsers() {
-    try {
-        const content = fs.readFileSync(usersFile, 'utf8');
-        const parsed = JSON.parse(content);
-        if (!Array.isArray(parsed)) throw new Error('O arquivo de usuários precisa conter uma lista.');
-        if (parsed.some((user) => !user || typeof user.username !== 'string'
-            || typeof user.passwordHash !== 'string' || typeof user.active !== 'boolean'
-            || !Array.isArray(user.groups))) {
-            throw new Error('O arquivo de usuários contém uma conta inválida.');
-        }
-        return parsed;
-    } catch (error) {
-        if (error.code === 'ENOENT') return [];
-        throw error;
-    }
-}
-
-export function writeUsers(users) {
-    const directory = path.dirname(usersFile);
-    fs.mkdirSync(directory, { recursive: true });
-    const temporaryFile = `${usersFile}.${randomBytes(8).toString('hex')}.tmp`;
-    fs.writeFileSync(temporaryFile, `${JSON.stringify(users, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(temporaryFile, usersFile);
-}
-
 export async function bootstrapAdmin(usernameInput) {
-    if (readUsers().length) throw new Error('Já existem contas cadastradas; a conta inicial só pode ser criada uma vez.');
+    if ((await readUsers()).length) throw new Error('Já existem contas cadastradas; a conta inicial só pode ser criada uma vez.');
     const username = normalizeUsername(usernameInput);
     const user = {
         username,
@@ -106,7 +77,7 @@ export async function bootstrapAdmin(usernameInput) {
         mustChangePassword: true,
         createdAt: new Date().toISOString()
     };
-    writeUsers([user]);
+    await writeUsers([user]);
     return publicUser(user);
 }
 
@@ -138,7 +109,7 @@ export function clearSessionCookie(response) {
     response.setHeader('Set-Cookie', `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
 }
 
-export function resolveSession(request) {
+export async function resolveSession(request) {
     const token = cookieValue(request);
     const session = sessions.get(token);
     if (!session) return null;
@@ -147,7 +118,7 @@ export function resolveSession(request) {
         return null;
     }
 
-    const user = readUsers().find((item) => item.username === session.username && item.active);
+    const user = (await readUsers()).find((item) => item.username === session.username && item.active);
     if (!user) {
         sessions.delete(token);
         return null;
@@ -190,7 +161,7 @@ export async function authenticate(usernameInput, password, address) {
         return { success: false, limited: true };
     }
 
-    const users = readUsers();
+    const users = await readUsers();
     if (!users.length) return { success: false, unconfigured: true };
     const user = users.find((item) => item.username === username && item.active);
     const safePassword = typeof password === 'string' && password.length <= 128 ? password : '\0';
@@ -238,6 +209,6 @@ export function revokeOtherUserSessions(username, currentToken) {
     }
 }
 
-export function listPublicUsers() {
-    return readUsers().map(publicUser);
+export async function listPublicUsers() {
+    return (await readUsers()).map(publicUser);
 }

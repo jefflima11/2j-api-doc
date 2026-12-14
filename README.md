@@ -44,3 +44,34 @@ Em produção, sirva o site somente por HTTPS e defina `NODE_ENV=production` par
 habilitar cookies Secure. Esta implementação mantém sessões e limite de
 tentativas em memória; use uma única instância do servidor e reinicie-a para
 invalidar todas as sessões.
+
+### Deploy no Render Free com PostgreSQL
+
+O Render Free não oferece disco persistente. Para manter as contas e alterações
+da documentação entre deploys, configure um banco PostgreSQL externo. A
+aplicação aceita qualquer PostgreSQL por `DATABASE_URL`; o plano gratuito do
+[Neon](https://neon.com/pricing) é uma opção.
+
+1. Crie um projeto gratuito no Neon e escolha uma região próxima do serviço no
+   Render.
+2. No Neon, abra **Connect** e copie a connection string PostgreSQL. Use a URL
+   completa, incluindo os parâmetros SSL fornecidos pelo Neon.
+3. No Render, abra o serviço e entre em **Environment**. Adicione:
+
+   ```text
+   NODE_ENV=production
+   BUILDER_ADMIN_USERNAME=snakenorato1105
+   DATABASE_URL=<cole aqui a connection string do Neon>
+   ```
+
+4. Salve com **Save and deploy**. O serviço deve iniciar com `npm start`.
+
+Não configure `BUILDER_USERS_FILE` nem `BUILDER_OPENAPI_FILE` quando usar
+`DATABASE_URL`. No primeiro início, o servidor cria a tabela e copia a
+especificação OpenAPI do repositório se o banco ainda estiver vazio. A conta
+inicial usa `snakenorato1105` como usuário e senha temporária; troque-a no
+primeiro login.
+
+Mantenha `DATABASE_URL` somente nas variáveis do Render; não a publique nem a
+salve no repositório. Esta aplicação mantém sessões e limite de tentativas em
+memória, portanto continue usando uma única instância do serviço.

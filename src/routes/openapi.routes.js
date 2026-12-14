@@ -1,18 +1,9 @@
 
 import express from 'express';
-import fs from 'node:fs';
-import path from 'node:path';
 import YAML from 'yaml';
-import { fileURLToPath } from 'node:url';
+import { readOpenApiDocument, writeOpenApiContent } from '../storage.js';
 
 const router = express.Router();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const openApiPath = process.env.BUILDER_OPENAPI_FILE
-    ? path.resolve(process.env.BUILDER_OPENAPI_FILE)
-    : path.resolve(__dirname, '../../docs/openapi.yaml');
 
 const operationMethods = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'trace']);
 
@@ -81,9 +72,9 @@ function filteredDocument(document, user) {
 }
 
 // GET: disponibilizar especificação YAML
-router.get('/openapi.yaml', (req, res) => {
+router.get('/openapi.yaml', async (req, res) => {
     try {
-        const document = YAML.parse(fs.readFileSync(openApiPath, 'utf8'));
+        const document = await readOpenApiDocument();
         res.type('text/yaml').send(YAML.stringify(filteredDocument(document, req.user), { lineWidth: 0 }));
 
     } catch (error) {
@@ -95,9 +86,9 @@ router.get('/openapi.yaml', (req, res) => {
 });
 
 // GET: carregar conteúdo para o editor
-router.get('/api/openapi', (req, res) => {
+router.get('/api/openapi', async (req, res) => {
     try {
-        const document = YAML.parse(fs.readFileSync(openApiPath, 'utf8'));
+        const document = await readOpenApiDocument();
         res.type('text/plain').send(YAML.stringify(filteredDocument(document, req.user), { lineWidth: 0 }));
 
     } catch (error) {
@@ -109,7 +100,7 @@ router.get('/api/openapi', (req, res) => {
 });
 
 // PUT: salvar alterações
-router.put('/api/openapi', (req, res) => {
+router.put('/api/openapi', async (req, res) => {
     try {
         const { content } = req.body;
 
@@ -135,7 +126,7 @@ router.put('/api/openapi', (req, res) => {
         }
 
         // Salvar especificação
-        fs.writeFileSync(openApiPath, content, 'utf8');
+        await writeOpenApiContent(content);
 
         return res.json({
             success: true,
@@ -143,9 +134,9 @@ router.put('/api/openapi', (req, res) => {
         });
 
     } catch (error) {
-        return res.status(400).json({
+        return res.status(error.statusCode || 400).json({
             success: false,
-            message: 'Erro ao validar YAML.',
+            message: error.statusCode === 409 ? error.message : 'Erro ao validar YAML.',
             error: error.message
         });
     }
