@@ -4,22 +4,65 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>2J Systems | Gerenciador de Endpoints</title>
-    <link rel="stylesheet" href="/builder/builder.css?v=3">
+    <link rel="stylesheet" href="/builder/builder.css?v=19">
 </head>
 <body>
+    <main id="loginScreen" class="login-screen" hidden>
+        <form id="loginForm" class="workspace-card login-card">
+            <h1>Acesso à documentação</h1>
+            <p>Entre com sua conta para visualizar as rotas autorizadas.</p>
+            <label for="loginUsername">Usuário</label>
+            <input id="loginUsername" name="username" autocomplete="username" required>
+            <label for="loginPassword">Senha</label>
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+            <button type="submit" class="primary">Entrar</button>
+            <p id="loginMessage" class="login-message" role="status" aria-live="polite"></p>
+        </form>
+    </main>
+
+    <main id="passwordChangeScreen" class="login-screen" hidden>
+        <form id="passwordChangeForm" class="workspace-card login-card">
+            <h1>Crie sua senha pessoal</h1>
+            <p>A senha inicial é temporária. Escolha uma senha com pelo menos 12 caracteres para continuar.</p>
+            <label for="newPassword">Nova senha</label>
+            <input id="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+            <label for="confirmNewPassword">Confirme a nova senha</label>
+            <input id="confirmNewPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
+            <button type="submit" class="primary">Salvar nova senha</button>
+            <p id="passwordChangeMessage" class="login-message" role="status" aria-live="polite"></p>
+        </form>
+    </main>
+
+    <div id="appContent" hidden>
     <header class="app-header">
         <div class="brand">
-            <strong>2J Systems</strong>
+            <a class="brand-home" href="/" title="Voltar para a tela principal"><strong>2J Systems</strong></a>
             <span>Gerenciador de Endpoints</span>
         </div>
-        <div class="header-actions">
+        <div class="header-center">
             <label class="environment-picker">
                 <span>Ambiente</span>
                 <select id="environmentSelect" aria-label="Ambiente da API"></select>
             </label>
             <button type="button" class="secondary compact" id="editEnvironments" aria-expanded="false" aria-controls="environmentManager">Editar ambientes</button>
             <div id="topAuth" class="auth-badge"></div>
-            <a class="back-link" href="/">Documentação</a>
+            <div id="userBadge" class="auth-badge"></div>
+        </div>
+        <div class="header-actions">
+            <div class="account-menu">
+                <button type="button" class="icon-button settings-menu-toggle" id="settingsMenuToggle"
+                    aria-label="Abrir menu de configurações" aria-expanded="false" aria-controls="settingsMenu"
+                    aria-haspopup="menu" title="Configurações">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.09a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.73l-.15.08a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.73v-.51a2 2 0 0 1 1-1.73l.15-.08a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                </button>
+                <div id="settingsMenu" class="settings-menu-dropdown" role="menu" hidden>
+                    <button type="button" id="manageUsers" role="menuitem" hidden>Contas e acessos</button>
+                    <button type="button" id="logout" role="menuitem">Sair</button>
+                </div>
+            </div>
         </div>
     </header>
 
@@ -41,17 +84,53 @@
         </form>
     </section>
 
+    <section id="userManager" class="environment-manager" hidden>
+        <div class="workspace-card user-manager-card">
+            <div class="workspace-heading">
+                <div>
+                    <h2>Contas e permissões</h2>
+                    <p>Defina quais grupos cada pessoa pode visualizar e se pode editar rotas.</p>
+                </div>
+                <button type="button" class="secondary" id="closeUserManager">Fechar</button>
+            </div>
+            <form id="userCreateForm" class="user-create-form">
+                <h3>Adicionar pessoa</h3>
+                <div class="user-create-fields">
+                    <div class="execution-field">
+                        <label for="newUsername">Usuário</label>
+                        <input id="newUsername" autocomplete="off" minlength="3" maxlength="32" required>
+                    </div>
+                </div>
+                <p class="muted">A senha inicial será igual ao usuário. Na primeira entrada, a pessoa deverá criar uma senha pessoal.</p>
+                <label class="check"><input id="newUserCanEdit" type="checkbox"> Pode criar, editar e excluir rotas nos grupos permitidos</label>
+                <div id="newUserGroups" class="permission-groups"></div>
+                <div class="editor-actions">
+                    <span id="userManagerStatus" class="environment-status" aria-live="polite"></span>
+                    <button type="submit" class="primary">Criar conta</button>
+                </div>
+            </form>
+            <h3>Contas cadastradas</h3>
+            <div id="userList" class="user-list"></div>
+        </div>
+    </section>
+
     <main class="builder-shell">
-        <aside class="routes-sidebar">
+        <aside id="routesSidebar" class="routes-sidebar">
             <div class="routes-header">
                 <div>
                     <h1>COLLECTIONS</h1>
                 </div>
-                <button type="button" class="primary compact" id="newRoute">+ Nova</button>
+                <button type="button" class="icon-button pane-toggle" id="toggleSidebar" aria-expanded="true"
+                    aria-controls="routesSidebar" aria-label="Ocultar coleções" title="Ocultar coleções">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l-6 7 6 7 M15 5l-6 7 6 7 M22 5l-6 7 6 7"></path></svg>
+                </button>
             </div>
             <div class="route-toolbar">
                 <input id="routeSearch" type="search" placeholder="Buscar rota ou resumo...">
-                <button type="button" class="icon-button" id="refreshRoutes" title="Atualizar rotas">↻</button>
+                <button type="button" class="icon-button create-route-button" id="newRoute"
+                    aria-label="Criar nova rota" title="Criar nova rota">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14 M5 12h14"></path></svg>
+                </button>
             </div>
             <div id="endpointList" class="route-list">
                 <span class="empty-state">Carregando rotas...</span>
@@ -59,20 +138,6 @@
         </aside>
 
         <section class="workspace-column">
-            <div class="token-panel">
-                <div class="token-panel-heading">
-                    <div>
-                        <h2>Autenticação</h2>
-                        <p>Token Bearer para as rotas protegidas neste ambiente</p>
-                    </div>
-                    <span id="tokenCardStatus" class="token-card-status">Sem token</span>
-                </div>
-                <div class="token-input-row">
-                    <input id="tokenInput" type="password" autocomplete="off" placeholder="Cole apenas o token (sem 'Bearer ')">
-                    <button type="button" class="secondary" id="clearToken">Limpar token</button>
-                </div>
-            </div>
-
             <section id="workspace" class="workspace" aria-live="polite">
                 <div class="workspace-card empty-workspace">
                     <h2>Selecione uma rota</h2>
@@ -81,7 +146,8 @@
             </section>
         </section>
     </main>
+    </div>
 
-    <script src="/builder/builder.js?v=5"></script>
+    <script src="/builder/builder.js?v=23"></script>
 </body>
 </html>

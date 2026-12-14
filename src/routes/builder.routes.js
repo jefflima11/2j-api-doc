@@ -1,15 +1,35 @@
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import MarkdownIt from 'markdown-it';
 import YAML from 'yaml';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import {
+    authenticate,
+    AuthValidationError,
+    endSession,
+    hashPassword,
+    hashTemporaryPassword,
+    listPublicUsers,
+    normalizeUsername,
+    readUsers,
+    resolveSession,
+    revokeOtherUserSessions,
+    revokeUserSessions,
+    startSession,
+    validatePassword,
+    writeUsers
+} from '../auth.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const openApiPath = path.resolve(__dirname, '../../docs/openapi.yaml');
+const openApiPath = process.env.BUILDER_OPENAPI_FILE
+    ? path.resolve(process.env.BUILDER_OPENAPI_FILE)
+    : path.resolve(__dirname, '../../docs/openapi.yaml');
 const serverSessionId = randomUUID();
+const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
 
 function readDocument() {
     const document = YAML.parse(fs.readFileSync(openApiPath, 'utf8'));
@@ -23,6 +43,57 @@ function readDocument() {
 
 function writeDocument(document) {
     fs.writeFileSync(openApiPath, YAML.stringify(document, { lineWidth: 0 }), 'utf8');
+}
+
+function operationGroup(operation) {
+    return operation?.tags?.[0] || 'Geral';
+}
+
+function canAccessGroup(user, group) {
+    return user.isAdmin || user.groups.includes(group);
+}
+
+function canEditGroup(user, group) {
+    return user.isAdmin || (user.canEdit && user.groups.includes(group));
+}
+
+function availableGroups(document) {
+    const groups = new Set((document.tags || []).map((tag) => tag.name).filter(Boolean));
+    for (const pathItem of Object.values(document.paths || {})) {
+        for (const [method, operation] of Object.entries(pathItem || {})) {
+            if (['get','post','put','patch','delete','options','head'].includes(method.toLowerCase())) {
+                groups.add(operationGroup(operation));
+            }
+        }
+    }
+    return [...groups].sort((a, b) => a.localeCompare(b));
+}
+
+function validateGroups(groups, document) {
+    if (!Array.isArray(groups) || groups.some((group) => typeof group !== 'string')) {
+        throw new AuthValidationError('Selecione grupos válidos para a conta.');
+    }
+    const allowed = new Set(availableGroups(document));
+    const uniqueGroups = [...new Set(groups)];
+    if (uniqueGroups.some((group) => !allowed.has(group))) {
+        throw new AuthValidationError('Um ou mais grupos selecionados não existem.');
+    }
+    return uniqueGroups;
+}
+
+function adminOnly(req, res, next) {
+    if (!req.user?.isAdmin) {
+        return res.status(403).json({ success: false, message: 'Apenas o administrador pode realizar esta operação.' });
+    }
+    next();
+}
+
+function sendAccountError(res, error) {
+    if (error.statusCode === 400) {
+        return res.status(400).json({ success: false, message: error.message });
+    }
+    console.error(error);
+    return res.status(500).json({ success: false, message: 'Não foi possível atualizar as contas.' });
 }
 
 function authConfigForOperation(operation, schemes = {}) {
@@ -68,12 +139,17 @@ function operationFromBody(body, existing = {}, document) {
     const routePath = String(body.path || '').trim();
     const summary = String(body.summary || '').trim();
     const tag = String(body.tag || 'Geral').trim();
+    if (body.example !== undefined && typeof body.example !== 'string') {
+        throw new Error('O exemplo da requisição deve ser um texto.');
+    }
+    const example = body.example || '';
 
     if (!['get', 'post', 'put', 'patch', 'delete', 'options', 'head'].includes(method)) {
         throw new Error('Método HTTP inválido.');
     }
     if (!routePath.startsWith('/')) throw new Error('A rota deve começar com /.');
     if (!summary) throw new Error('Informe o resumo da operação.');
+    if (example.length > 20000) throw new Error('O exemplo da requisição não pode ultrapassar 20.000 caracteres.');
 
     const parameters = Array.isArray(body.parameters) ? body.parameters : [];
     const responsesInput = Array.isArray(body.responses) ? body.responses : [];
@@ -84,6 +160,7 @@ function operationFromBody(body, existing = {}, document) {
     operation.summary = summary;
     operation.description = String(body.description || '').trim() || undefined;
     operation['x-builder-remember-values'] = Boolean(body.rememberValues);
+    operation['x-builder-example'] = example.trim() || undefined;
     applyAuthConfig(document, operation, body.auth, method, routePath);
     operation.parameters = parameters.filter(p => String(p.name || '').trim()).map(p => ({
         name: String(p.name).trim(),
@@ -129,6 +206,7 @@ function operationFromBody(body, existing = {}, document) {
 
     // Remover undefined sem afetar o restante do documento.
     if (operation.description === undefined) delete operation.description;
+    if (operation['x-builder-example'] === undefined) delete operation['x-builder-example'];
     return { method, routePath, tag, operation };
 }
 
@@ -144,6 +222,225 @@ router.get('/builder.js', (req, res) => {
     res.sendFile(path.resolve(__dirname, '../../public/builder.js'));
 });
 
+router.get('/api/auth/session', (req, res) => {
+    try {
+        const context = resolveSession(req);
+        const configured = readUsers().length > 0;
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            configured,
+            authenticated: Boolean(context),
+            ...(context ? { user: context.user, csrfToken: context.session.csrfToken } : {})
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: 'Não foi possível verificar a sessão.' });
+    }
+});
+
+router.post('/api/auth/login', async (req, res) => {
+    try {
+        const result = await authenticate(req.body?.username, req.body?.password, req.ip);
+        res.set('Cache-Control', 'no-store');
+        if (!result.success) {
+            if (result.unconfigured) {
+                return res.status(503).json({
+                    success: false,
+                    configured: false,
+                    message: 'Acesso ainda não configurado. Execute npm run auth:bootstrap no servidor.'
+                });
+            }
+            if (result.limited) {
+                return res.status(429).json({ success: false, message: 'Muitas tentativas. Aguarde 15 minutos e tente novamente.' });
+            }
+            return res.status(401).json({ success: false, message: 'Usuário ou senha inválidos.' });
+        }
+        res.json({ success: true, ...startSession(res, result.user) });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: 'Não foi possível autenticar.' });
+    }
+});
+
+router.post('/api/auth/logout', (req, res) => {
+    endSession(req, res);
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true });
+});
+
+router.use('/api', (req, res, next) => {
+    if (!req.user) return res.status(401).json({ success: false, message: 'Faça login para continuar.' });
+    next();
+});
+
+router.post('/api/auth/password', async (req, res) => {
+    try {
+        const newPassword = req.body?.newPassword;
+        validatePassword(newPassword);
+        const users = readUsers();
+        const user = users.find((item) => item.username === req.user.username && item.active);
+        if (!user) return res.status(401).json({ success: false, message: 'A conta não está mais ativa.' });
+        user.passwordHash = await hashPassword(newPassword);
+        user.mustChangePassword = false;
+        writeUsers(users);
+        revokeOtherUserSessions(user.username, req.authContext.token);
+        res.set('Cache-Control', 'no-store');
+        res.json({ success: true });
+    } catch (error) {
+        sendAccountError(res, error);
+    }
+});
+
+router.get('/api/admin/users', adminOnly, (req, res) => {
+    try {
+        res.json({
+            users: listPublicUsers(),
+            groups: availableGroups(readDocument())
+        });
+    } catch (error) {
+        sendAccountError(res, error);
+    }
+});
+
+router.put('/api/endpoint/example', adminOnly, (req, res) => {
+    try {
+        const routePath = typeof req.body?.path === 'string' ? req.body.path : '';
+        const method = typeof req.body?.method === 'string' ? req.body.method.toLowerCase() : '';
+        const example = req.body?.example;
+        if (!routePath.startsWith('/') || !['get','post','put','patch','delete','options','head'].includes(method)) {
+            return res.status(400).json({ success: false, message: 'Informe uma rota válida para o exemplo.' });
+        }
+        if (typeof example !== 'string' || example.length > 20000) {
+            return res.status(400).json({ success: false, message: 'O exemplo deve ser um texto de até 20.000 caracteres.' });
+        }
+
+        const document = readDocument();
+        const operation = document.paths?.[routePath]?.[method];
+        if (!operation) return res.status(404).json({ success: false, message: 'Endpoint não encontrado.' });
+        const normalizedExample = example.trim();
+        if (normalizedExample) operation['x-builder-example'] = normalizedExample;
+        else delete operation['x-builder-example'];
+        writeDocument(document);
+        res.json({ success: true });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: 'Não foi possível salvar o exemplo da rota.' });
+    }
+});
+
+router.put('/api/endpoint/docs', adminOnly, (req, res) => {
+    try {
+        const routePath = typeof req.body?.path === 'string' ? req.body.path : '';
+        const method = typeof req.body?.method === 'string' ? req.body.method.toLowerCase() : '';
+        const docs = req.body?.docs;
+        if (!routePath.startsWith('/') || !['get','post','put','patch','delete','options','head'].includes(method)) {
+            return res.status(400).json({ success: false, message: 'Informe uma rota válida para a documentação.' });
+        }
+        if (typeof docs !== 'string' || docs.length > 20000) {
+            return res.status(400).json({ success: false, message: 'A documentação deve ser um texto de até 20.000 caracteres.' });
+        }
+
+        const document = readDocument();
+        const operation = document.paths?.[routePath]?.[method];
+        if (!operation) return res.status(404).json({ success: false, message: 'Endpoint não encontrado.' });
+        const normalizedDocs = docs.trim();
+        if (normalizedDocs) operation['x-builder-docs'] = normalizedDocs;
+        else delete operation['x-builder-docs'];
+        writeDocument(document);
+        const savedDocs = normalizedDocs || String(operation.description || '').trim();
+        res.json({ success: true, html: markdown.render(savedDocs) });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ success: false, message: 'Não foi possível salvar a documentação da rota.' });
+    }
+});
+
+router.post('/api/admin/users', adminOnly, async (req, res) => {
+    try {
+        const username = normalizeUsername(req.body?.username);
+        if (typeof req.body?.canEdit !== 'boolean') throw new AuthValidationError('Informe se a conta pode editar rotas.');
+        const document = readDocument();
+        const groups = validateGroups(req.body?.groups, document);
+        const users = readUsers();
+        if (users.some((user) => user.username === username)) {
+            return res.status(409).json({ success: false, message: 'Esse usuário já existe.' });
+        }
+        users.push({
+            username,
+            passwordHash: await hashTemporaryPassword(username),
+            isAdmin: false,
+            active: true,
+            canEdit: req.body.canEdit,
+            groups,
+            mustChangePassword: true,
+            createdAt: new Date().toISOString()
+        });
+        writeUsers(users);
+        res.status(201).json({ success: true });
+    } catch (error) {
+        sendAccountError(res, error);
+    }
+});
+
+router.put('/api/admin/users/:username', adminOnly, async (req, res) => {
+    try {
+        const username = normalizeUsername(req.params.username);
+        const users = readUsers();
+        const target = users.find((user) => user.username === username);
+        if (!target) return res.status(404).json({ success: false, message: 'Conta não encontrada.' });
+
+        let changed = false;
+        if (req.body?.password !== undefined && req.body.password !== '') {
+            validatePassword(req.body.password);
+            target.passwordHash = await hashPassword(req.body.password);
+            target.mustChangePassword = true;
+            changed = true;
+        }
+        if (target.isAdmin) {
+            if (username !== req.user.username) {
+                throw new AuthValidationError('A conta administradora só pode ser alterada pelo próprio administrador.');
+            }
+            if (req.body?.groups !== undefined || req.body?.canEdit !== undefined || req.body?.active !== undefined) {
+                throw new AuthValidationError('As permissões da conta administradora não podem ser reduzidas por esta tela.');
+            }
+        } else {
+            const document = readDocument();
+            target.groups = validateGroups(req.body?.groups, document);
+            if (typeof req.body?.canEdit !== 'boolean' || typeof req.body?.active !== 'boolean') {
+                throw new AuthValidationError('Informe as permissões e o estado da conta.');
+            }
+            target.canEdit = req.body.canEdit;
+            target.active = req.body.active;
+            changed = true;
+        }
+
+        if (!changed) return res.json({ success: true });
+        writeUsers(users);
+        revokeUserSessions(username);
+        res.json({ success: true });
+    } catch (error) {
+        sendAccountError(res, error);
+    }
+});
+
+router.delete('/api/admin/users/:username', adminOnly, (req, res) => {
+    try {
+        const username = normalizeUsername(req.params.username);
+        if (username === req.user.username) {
+            return res.status(400).json({ success: false, message: 'Não é possível excluir a própria conta.' });
+        }
+        const users = readUsers();
+        const target = users.find((user) => user.username === username);
+        if (!target) return res.status(404).json({ success: false, message: 'Conta não encontrada.' });
+        if (target.isAdmin) return res.status(400).json({ success: false, message: 'A conta administradora não pode ser excluída.' });
+        writeUsers(users.filter((user) => user.username !== username));
+        revokeUserSessions(username);
+        res.json({ success: true });
+    } catch (error) {
+        sendAccountError(res, error);
+    }
+});
+
 // Lista todas as operações definidas no OpenAPI.
 router.get('/api/endpoints', (req, res) => {
     try {
@@ -152,11 +449,13 @@ router.get('/api/endpoints', (req, res) => {
         for (const [routePath, pathItem] of Object.entries(document.paths)) {
             for (const [method, operation] of Object.entries(pathItem || {})) {
                 if (!['get','post','put','patch','delete','options','head'].includes(method.toLowerCase())) continue;
+                const tag = operationGroup(operation);
+                if (!canAccessGroup(req.user, tag)) continue;
                 endpoints.push({
                     path: routePath,
                     method: method.toUpperCase(),
                     summary: operation?.summary || '',
-                    tag: operation?.tags?.[0] || 'Geral'
+                    tag
                 });
             }
         }
@@ -178,6 +477,7 @@ router.get('/api/environments', (req, res) => {
 
 router.put('/api/environments', (req, res) => {
     try {
+        if (!req.user.isAdmin) return res.status(403).json({ success: false, message: 'Apenas administradores podem alterar ambientes.' });
         const servers = req.body?.servers;
         if (!Array.isArray(servers) || servers.length === 0) {
             return res.status(400).json({ success: false, message: 'Informe ao menos um ambiente.' });
@@ -229,12 +529,16 @@ router.get('/api/endpoint', (req, res) => {
         const document = readDocument();
         const operation = document.paths?.[routePath]?.[String(method || '').toLowerCase()];
         if (!operation) return res.status(404).json({ success: false, message: 'Endpoint não encontrado.' });
+        if (!canAccessGroup(req.user, operationGroup(operation))) {
+            return res.status(404).json({ success: false, message: 'Endpoint não encontrado.' });
+        }
         res.json({
             path: routePath,
             method: String(method).toUpperCase(),
             operation,
             servers: document.servers || [],
-            auth: authConfigForOperation(operation, document.components?.securitySchemes)
+            auth: authConfigForOperation(operation, document.components?.securitySchemes),
+            docsHtml: markdown.render(String(operation['x-builder-docs'] ?? operation.description ?? ''))
         });
     } catch (error) {
         res.status(400).json({ success: false, message: error.message });
@@ -245,6 +549,10 @@ router.get('/api/endpoint', (req, res) => {
 router.post('/api/endpoint', (req, res) => {
     try {
         const document = readDocument();
+        const requestedGroup = String(req.body?.tag || 'Geral').trim();
+        if (!canEditGroup(req.user, requestedGroup)) {
+            return res.status(403).json({ success: false, message: 'Sua conta não pode criar rotas neste grupo.' });
+        }
         const { method, routePath, tag, operation } = operationFromBody(req.body, {}, document);
         document.paths[routePath] ??= {};
         if (document.paths[routePath][method]) {
@@ -267,8 +575,14 @@ router.put('/api/endpoint', (req, res) => {
         const oldMethod = String(req.body.oldMethod || '').toLowerCase();
         const existing = document.paths?.[oldPath]?.[oldMethod];
         if (!existing) return res.status(404).json({ success: false, message: 'Endpoint original não encontrado.' });
+        if (!canEditGroup(req.user, operationGroup(existing))) {
+            return res.status(403).json({ success: false, message: 'Sua conta não pode editar esta rota.' });
+        }
 
         const { method, routePath, tag, operation } = operationFromBody(req.body, existing, document);
+        if (!canEditGroup(req.user, tag)) {
+            return res.status(403).json({ success: false, message: 'Sua conta não pode mover esta rota para outro grupo.' });
+        }
         if ((oldPath !== routePath || oldMethod !== method) && document.paths?.[routePath]?.[method]) {
             return res.status(409).json({ success: false, message: `Já existe ${method.toUpperCase()} ${routePath}.` });
         }
@@ -293,6 +607,9 @@ router.delete('/api/endpoint', (req, res) => {
         const document = readDocument();
         if (!document.paths?.[routePath]?.[method]) {
             return res.status(404).json({ success: false, message: 'Endpoint não encontrado.' });
+        }
+        if (!canEditGroup(req.user, operationGroup(document.paths[routePath][method]))) {
+            return res.status(403).json({ success: false, message: 'Sua conta não pode excluir esta rota.' });
         }
         delete document.paths[routePath][method];
         if (!Object.keys(document.paths[routePath]).length) delete document.paths[routePath];

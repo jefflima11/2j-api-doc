@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: ""
 servers:
-  - url: http://192.168.1.51:4020
+  - url: http://192.168.8.117:4020
     description: Ambiente de desenvolvimento
   - url: http://192.168.10.221:4010
     description: Ambiente de produção
@@ -132,6 +132,42 @@ paths:
             example:
               username: "{{userLogged}}"
               password: "{{passLogged}}"
+      x-builder-docs: |-
+        ## Login
+
+        Realiza a autenticação do usuário no sistema e retorna as informações necessárias para acesso às rotas protegidas.
+
+        ## Método
+
+        POST
+
+        ## Endpoint
+
+        `/login`
+
+        ## Autenticação
+
+        Não requer token.
+
+        ## Body
+
+        - **username** (string, obrigatório): Nome de usuário cadastrado.
+            
+        - **password** (string, obrigatório): Senha do usuário.
+            
+
+        ## Regras de Negócio
+
+        - O usuário e a senha devem ser válidos.
+            
+        - Caso as credenciais estejam incorretas, a autenticação é recusada.
+            
+
+        ## Respostas Esperadas
+
+        - **200**: Login realizado com sucesso.
+            
+        - **401**: Usuário ou senha inválidos.
   /hospital-beds/status:
     get:
       tags:
@@ -2550,6 +2586,22 @@ paths:
       x-builder-auth:
         type: bearer
       parameters: []
+  /billing-procedure/return-competence-tst:
+    get:
+      tags:
+        - Geral
+      summary: tst
+      description: asd
+      x-builder-remember-values: false
+      x-builder-example: asd
+      x-builder-auth:
+        type: bearer
+      security:
+        - BearerAuth: []
+      parameters: []
+      responses:
+        "200":
+          description: Requisição realizada com sucesso.
 components:
   securitySchemes:
     BearerAuth:
